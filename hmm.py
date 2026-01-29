@@ -110,7 +110,7 @@ def get_hmm_state_mapping(states, labels):
         mapping[state] = most_common_value
 
     # Print the mapping dictionary
-    print("HMM State to Label Mapping :", mapping)
+    # print("HMM State to Label Mapping :", mapping)
 
     # Add a new column "hidden_label" to the DataFrame by mapping each hidden state to its most common location
     return mapping
@@ -141,7 +141,9 @@ def hmm_get_activity_classification(model, X_train, X_test, y_train, y_test):
     # Function to predict activities given new sensor event sequences
     def predict_activities(model, test_data):
         states = model.predict(test_data.to_numpy())
-        predicted_activities = get_activity_from_hidden_states(pd.Series(states), mapping)
+        predicted_activities = get_activity_from_hidden_states(
+            pd.Series(states), mapping
+        )
         return predicted_activities
 
     # Predict activities for X_test

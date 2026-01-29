@@ -2,7 +2,7 @@ import pandas as pd
 from imblearn.over_sampling import SMOTE
 from sklearn.metrics import classification_report
 from sklearn.tree import export_text
-
+from collections import Counter
 from hmm import hmm_get_activity_classification
 
 
@@ -21,7 +21,9 @@ def get_activity_duration_data(df):
     activities = df[df["ItemName"] == "label"]
 
     # Splitting value into different columns
-    activities[["case", "location", "activity"]] = activities["Value"].str.split(":|\\|", expand=True)
+    activities[["case", "location", "activity"]] = activities["Value"].str.split(
+        ":|\\|", expand=True
+    )
 
     # Selecting required columns
     activities = activities[["Time", "ItemName", "case", "location", "activity"]]
@@ -132,7 +134,11 @@ def transform_to_equal_interval(dataframe, frequency="1T"):
 
     # Pivot DataFrame for equal intervals
     transformed_df = dataframe.pivot_table(
-        index=pd.Grouper(freq=frequency), columns="ItemName", values="Value", aggfunc=custom_agg, fill_value=None
+        index=pd.Grouper(freq=frequency),
+        columns="ItemName",
+        values="Value",
+        aggfunc=custom_agg,
+        fill_value=None,
     )
 
     # Replace NaN values
@@ -221,7 +227,12 @@ def get_motion_count_from_presence_dataframe(df, frequency="1T"):
     """
     df["Time"] = pd.to_datetime(df["Time"])
     interval = "5S" if frequency == "1T" else "1T"
-    presence_items = ["kitchen_presence", "bathroom_presence", "livingroom_presence_table", "bedroom_presence"]
+    presence_items = [
+        "kitchen_presence",
+        "bathroom_presence",
+        "livingroom_presence_table",
+        "bedroom_presence",
+    ]
     filtered_df = filter_rows_based_on_given_values_list(df, presence_items)
     filtered_df_copy = filtered_df.copy()
     filtered_df_copy.replace({"ON": 1, "OFF": 0}, inplace=True)
@@ -254,7 +265,9 @@ def get_cleaned_sensor_dataframe(df, frequency="1T"):
             column = room + "_" + sensor
             columns.append(column)
     minimal_df = select_columns(pivot_df.copy(), columns)
-    minimal_df[["location", "activity"]] = minimal_df.apply(extract_location_and_activity, axis=1)
+    minimal_df[["location", "activity"]] = minimal_df.apply(
+        extract_location_and_activity, axis=1
+    )
     minimal_df = minimal_df.fillna(method="ffill").fillna(method="bfill")
     return minimal_df
 
@@ -277,7 +290,7 @@ def get_feature_and_label(df, labels=["location", "location_int", "activity"]):
 
 
 # Function to balance data using SMOTE
-def get_balanced_data(X, y):
+def get_balanced_data(X, y, balancing_type="SINGLE", max_per_class=300):
     """
     Balance data using SMOTE.
 
@@ -288,14 +301,36 @@ def get_balanced_data(X, y):
     Returns:
     pandas.DataFrame, pandas.DataFrame: Balanced features and labels.
     """
-    try:
-        smote = SMOTE()
-        X_resampled, y_resampled = smote.fit_resample(X, y["activity"])
-    except:
-        smote = SMOTE(k_neighbors=1)
-        X_resampled, y_resampled = smote.fit_resample(X, y)
-    X_resampled_df = pd.DataFrame(X_resampled, columns=X.columns)
-    y_resampled_df = pd.DataFrame(y_resampled, columns=["location", "activity"])
+    if balancing_type == "SINGLE":
+        max_per_class = 150
+        class_counts = Counter(y["activity"])
+        sampling_strategy = {
+            cls: max(count, max_per_class) for cls, count in class_counts.items()
+        }
+        try:
+            smote = SMOTE(sampling_strategy=sampling_strategy)
+            X_resampled, y_resampled = smote.fit_resample(X, y["activity"])
+            X_resampled_df = pd.DataFrame(X_resampled, columns=X.columns)
+            y_resampled_df = pd.DataFrame(y_resampled, columns=["activity"])
+        except Exception:
+            smote = SMOTE(k_neighbors=1, sampling_strategy=sampling_strategy)
+            X_resampled, y_resampled = smote.fit_resample(X, y)
+            X_resampled_df = pd.DataFrame(X_resampled, columns=X.columns)
+            y_resampled_df = pd.DataFrame(y_resampled, columns=["activity"])
+    else:
+        y["mixed"] = y["location"] + "-_-" + y["activity"]
+        max_per_class = 50
+        class_counts = Counter(y["mixed"])
+        sampling_strategy = {
+            cls: max(count, max_per_class) for cls, count in class_counts.items()
+        }
+        smote = SMOTE(k_neighbors=1, sampling_strategy=sampling_strategy)
+        X_resampled, y_resampled = smote.fit_resample(X, y["mixed"])
+        X_resampled_df = pd.DataFrame(X_resampled, columns=X.columns)
+        y_resampled_df = pd.DataFrame(y_resampled, columns=["mixed"])
+        y_resampled_df[["location", "activity"]] = y_resampled_df["mixed"].str.split(
+            "-_-", expand=True
+        )
     return X_resampled_df, y_resampled_df
 
 
@@ -312,13 +347,24 @@ def calculate_metrics(actual, predicted, labels=None):
     Returns:
     dict: Dictionary containing metrics.
     """
-    metrics = {}
-    metrics["Classification Report"] = classification_report(actual, predicted, labels=labels)
-    return metrics
+    report = classification_report(
+        actual,
+        predicted,
+        labels=labels,
+        output_dict=True,
+    )
+    # import ipdb
+    # ipdb.set_trace()
+    macro_f1 = round(report["macro avg"]["f1-score"], 2)
+    macro_recall = round(report["macro avg"]["recall"], 2)
+    macro_precision = round(report["macro avg"]["precision"], 2)
+    return macro_f1, macro_recall, macro_precision
 
 
 # Function to train and test and then get the evaluation_metrics
-def model_train_test_score(model, X_train, X_test, y_train, y_test, label_sequence=None, mode="statistical"):
+def model_train_test_score(
+    model, X_train, X_test, y_train, y_test, label_sequence=None, mode="statistical"
+) -> tuple:
     """
     Train a model on training data and calculate evaluation metrics on test data.
 
@@ -335,7 +381,9 @@ def model_train_test_score(model, X_train, X_test, y_train, y_test, label_sequen
     object, dict: Trained model and evaluation metrics.
     """
     if mode == "probabilistic":
-        y_pred = hmm_get_activity_classification(model, X_train, X_test, y_train, y_test)
+        y_pred = hmm_get_activity_classification(
+            model, X_train, X_test, y_train, y_test
+        )
     else:
         # Fit the model on training data
         model.fit(X_train, y_train)
@@ -344,9 +392,9 @@ def model_train_test_score(model, X_train, X_test, y_train, y_test, label_sequen
         y_pred = model.predict(X_test)
 
     # Calculate evaluation metrics
-    evaluation_metrics = calculate_metrics(y_test, y_pred, labels=label_sequence)
+    macro_averages = calculate_metrics(y_test, y_pred, labels=label_sequence)
 
-    return model, evaluation_metrics, y_pred
+    return model, macro_averages, y_pred
 
 
 # Function to get decision tree structure
@@ -422,9 +470,10 @@ def get_day_wise_group_df(grouped_daywise_data, group_ids, start_day, end_day):
 
 def validate_experiment(func):
     def wrapper(*args, **kwargs):
-        response = input(f"Press 1 to {func.__name__}\n")
-        if response == "1":
-            func(*args, **kwargs)
+        func(*args, **kwargs)
+        # response = input(f"Press 1 to {func.__name__}\n")
+        # if response == "1":
+        #     func(*args, **kwargs)
 
     return wrapper
 
@@ -432,15 +481,15 @@ def validate_experiment(func):
 def one_hot_encode(labels, prefix="is"):
     """
     Takes a pandas Series as input and returns a one-hot encoded DataFrame with a specified prefix.
-    
+
     Parameters:
     labels (pd.Series or numpy array): The input labels to be one-hot encoded.
     prefix (str): The prefix to add to the column names.
-    
+
     Returns:
     pd.DataFrame: One-hot encoded DataFrame.
     """
     # One-hot encode the Series with the specified prefix
     one_hot_df = pd.get_dummies(labels, prefix=prefix)
-    
+
     return one_hot_df

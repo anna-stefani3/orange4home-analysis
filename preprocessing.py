@@ -11,22 +11,29 @@ from utils import (
     get_activity_duration_data,
     get_cleaned_sensor_dataframe,
     get_motion_count_from_presence_dataframe,
-    unique_values_with_count,
+    # unique_values_with_count,
     get_balanced_data,
     get_feature_and_label,
     get_day_wise_group_df,
 )
 
 from rules import is_increasing
-from common_variables import BASE_PATH, SAVE_PATH, LOCATION_INT_MAPPING, LOCATION_MAPPING, ACTIVITY_MAPPING
+from common_variables import (
+    BASE_PATH,
+    SAVE_PATH,
+    LOCATION_INT_MAPPING,
+    LOCATION_MAPPING,
+    ACTIVITY_MAPPING,
+)
 import warnings
-from utils import validate_experiment
+
+# from utils import validate_experiment
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
 
 
-def get_balanced_training_dataset(X_train, y_train):
+def get_balanced_training_dataset(X_train, y_train, balancing_type="SINGLE"):
     """
     Balanced Data
     """
@@ -40,33 +47,53 @@ def get_balanced_training_dataset(X_train, y_train):
     resampled_df.reset_index(drop=True, inplace=True)
 
     # Display the shape of the final preprocessed dataset
-    print("\n\nShape of final Preprocessed Dataset\nRows =", resampled_df.shape[0], " Columns =", resampled_df.shape[1])
+    # print(
+    #     "\n\nShape of final Preprocessed Dataset\nRows =",
+    #     resampled_df.shape[0],
+    #     " Columns =",
+    #     resampled_df.shape[1],
+    # )
 
     # Apply oversampling and extract features and labels
     X_balanced_train, y_balanced_train = get_feature_and_label(resampled_df)
-    X_balanced_train_df, y_balanced_train_df = get_balanced_data(X_balanced_train, y_balanced_train)
-    X_balanced_train_df.drop(["minute", "hour", "day_of_week", "time_of_day"], axis=1, inplace=True)
+    X_balanced_train_df, y_balanced_train_df = get_balanced_data(
+        X_balanced_train,
+        y_balanced_train,
+        balancing_type=balancing_type,
+    )
+    try:
+        X_balanced_train_df.drop(
+            ["minute", "hour", "day_of_week", "time_of_day"], axis=1, inplace=True
+        )
+    except Exception:
+        pass
 
     # Display the shape of the balanced dataset after oversampling
-    print(
-        "\n\nShape of Balanced Dataset\nRows =",
-        X_balanced_train_df.shape[0],
-        " Columns =",
-        X_balanced_train_df.shape[1],
-    )
+    # print(
+    #     "\n\nShape of Balanced Dataset\nRows =",
+    #     X_balanced_train_df.shape[0],
+    #     " Columns =",
+    #     X_balanced_train_df.shape[1],
+    # )
     return X_balanced_train_df, y_balanced_train_df
 
 
 def apply_location_and_activity_mapping(dataset):
 
     # Update values in 'activity' column based on the dictionary mapping
-    dataset["activity"] = dataset["activity"].map(lambda x: ACTIVITY_MAPPING.get(x, "unknown"))
+    dataset["activity"] = dataset["activity"].map(
+        lambda x: ACTIVITY_MAPPING.get(x, "unknown")
+    )
 
     # Map and clean the location names using the defined mapping
-    dataset["location"] = dataset["location"].map(lambda x: LOCATION_MAPPING.get(x, "unknown"))
+    dataset["location"] = dataset["location"].map(
+        lambda x: LOCATION_MAPPING.get(x, "unknown")
+    )
 
     # Map and clean the location names using the defined mapping
-    dataset["location_int"] = dataset["location"].map(lambda x: LOCATION_INT_MAPPING.get(x, 5))
+    dataset["location_int"] = dataset["location"].map(
+        lambda x: LOCATION_INT_MAPPING.get(x, 5)
+    )
 
     dataset.drop(columns="label", inplace=True)
 
@@ -80,27 +107,41 @@ def add_literature_based_features(dataset):
 
     # Calculate if kitchen humidity is increasing (True/False)
     dataset["kitchen_humidity_is_increasing"] = (
-        dataset["kitchen_humidity"].rolling(10, min_periods=3).apply(is_increasing, raw=True)
+        dataset["kitchen_humidity"]
+        .rolling(10, min_periods=3)
+        .apply(is_increasing, raw=True)
     )
     # Calculate if kitchen temperature is increasing (True/False)
     dataset["kitchen_temperature_is_increasing"] = (
-        dataset["kitchen_temperature"].rolling(10, min_periods=3).apply(is_increasing, raw=True)
+        dataset["kitchen_temperature"]
+        .rolling(10, min_periods=3)
+        .apply(is_increasing, raw=True)
     )
 
     # Identify if kitchen humidity is high (True/False)
-    dataset["kitchen_humidity_high"] = dataset["kitchen_humidity"].apply(lambda x: x > 40)
+    dataset["kitchen_humidity_high"] = dataset["kitchen_humidity"].apply(
+        lambda x: x > 40
+    )
 
     # Identify if bathroom humidity and presence are high (True/False)
-    dataset["bathroom_humidity_high"] = dataset["bathroom_humidity"].apply(lambda x: x > 40)
-    dataset["bathroom_presence_high"] = dataset["bathroom_presence"].apply(lambda x: x > 10)
+    dataset["bathroom_humidity_high"] = dataset["bathroom_humidity"].apply(
+        lambda x: x > 40
+    )
+    dataset["bathroom_presence_high"] = dataset["bathroom_presence"].apply(
+        lambda x: x > 10
+    )
 
     # Calculate if bathroom humidity is increasing (True/False)
     dataset["bathroom_humidity_is_increasing"] = (
-        dataset["bathroom_humidity"].rolling(10, min_periods=3).apply(is_increasing, raw=True)
+        dataset["bathroom_humidity"]
+        .rolling(10, min_periods=3)
+        .apply(is_increasing, raw=True)
     )
     # Calculate if bathroom temperature is increasing (True/False)
     dataset["bathroom_temperature_is_increasing"] = (
-        dataset["bathroom_temperature"].rolling(10, min_periods=3).apply(is_increasing, raw=True)
+        dataset["bathroom_temperature"]
+        .rolling(10, min_periods=3)
+        .apply(is_increasing, raw=True)
     )
 
     # Identify if living room luminosity and presence are high (True/False)
@@ -118,12 +159,14 @@ def add_literature_based_features(dataset):
     return dataset
 
 
-def add_time_based_features(dataset):
+def add_time_based_features(dataset: pd.DataFrame):
     # Extract time features
     dataset["minute"] = dataset.index.minute
     dataset["hour"] = dataset.index.hour
     dataset["day_of_week"] = dataset.index.dayofweek  # Monday as 0
-    dataset["time_of_day"] = pd.cut(dataset.index.hour, bins=[0, 6, 12, 18, 24], labels=[0, 1, 2, 3])
+    dataset["time_of_day"] = pd.cut(
+        dataset.index.hour, bins=[0, 6, 12, 18, 24], labels=[0, 1, 2, 3]
+    )
 
     # Drop rows with missing values
     dataset.dropna(inplace=True)
@@ -158,23 +201,33 @@ def get_training_validation_and_testing_split_data(dataset, indexes):
     # split point at 10-15 for validation and 16-20 for testing
     validation_split = (train_split + len(group_ids)) // 2
 
-    print(f"Total Number of Days in Dataset : {len(indexes)} and Split Point at {train_split}")
+    # print(
+    #     f"Total Number of Days in Dataset : {len(indexes)} and Split Point at {train_split}"
+    # )
     # getting the training, validation and testing from GROUPED_DAYWISE dataset
-    training = get_day_wise_group_df(dataset, group_ids, start_day=0, end_day=train_split)
-    validation = get_day_wise_group_df(dataset, group_ids, start_day=train_split, end_day=validation_split)
-    testing = get_day_wise_group_df(dataset, group_ids, start_day=validation_split, end_day=len(group_ids))
+    training = get_day_wise_group_df(
+        dataset, group_ids, start_day=0, end_day=train_split
+    )
+    validation = get_day_wise_group_df(
+        dataset, group_ids, start_day=train_split, end_day=validation_split
+    )
+    testing = get_day_wise_group_df(
+        dataset, group_ids, start_day=validation_split, end_day=len(group_ids)
+    )
 
     # Display activity counts before oversampling
-    print("\n\nActivity Count after common preprocessing")
-    print(unique_values_with_count(training, "activity"))
+    # print("\n\nActivity Count after common preprocessing")
+    # print(unique_values_with_count(training, "activity"))
 
     return training, validation, testing
 
 
-def apply_preprocessing(filename=BASE_PATH):
-    if os.path.exists(SAVE_PATH):
-        response = input("Press 1 to Read from saved Preprocessed CSV File")
-        read_saved_file = True if response == "1" else False
+def apply_preprocessing(
+    filename=BASE_PATH,
+    is_literature: bool = False,
+    is_lagged_feature: bool = False,
+    read_saved_file: bool = True,
+):
     if os.path.exists(SAVE_PATH) and read_saved_file:
         # Reading from preprocessed CSV File if Exists
         merged_df = pd.read_csv(SAVE_PATH, index_col="Time", parse_dates=["Time"])
@@ -224,17 +277,15 @@ def apply_preprocessing(filename=BASE_PATH):
     validation = apply_location_and_activity_mapping(validation)
     testing = apply_location_and_activity_mapping(testing)
 
-    response = input("Press 1 to Add Literature Based Features\n")
-    if response == "1":
+    if is_literature:
         training = add_literature_based_features(training)
         validation = add_literature_based_features(validation)
         testing = add_literature_based_features(testing)
-        training = add_time_based_features(training)
-        validation = add_time_based_features(validation)
-        testing = add_time_based_features(testing)
+        # training = add_time_based_features(training)
+        # validation = add_time_based_features(validation)
+        # testing = add_time_based_features(testing)
 
-    response = input("Press 1 to Add Lagged Features\n")
-    if response == "1":
+    if is_lagged_feature:
         training = get_lagged_sequence_data(training)
         validation = get_lagged_sequence_data(validation)
         testing = get_lagged_sequence_data(testing)
@@ -245,6 +296,11 @@ def apply_preprocessing(filename=BASE_PATH):
     X_test, y_test = get_feature_and_label(testing)
 
     # Display the shape of the unbalanced data features
-    print("\n\nUnbalanced Data - Features Shape\nRows =", X_train.shape[0], " Columns =", X_train.shape[1])
+    # print(
+    #     "\n\nUnbalanced Data - Features Shape\nRows =",
+    #     X_train.shape[0],
+    #     " Columns =",
+    #     X_train.shape[1],
+    # )
 
     return X_train, X_valid, X_test, y_train, y_valid, y_test
